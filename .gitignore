@@ -10,8 +10,9 @@ wheels/
 .venv
 .env
 
-# Scraper raw HTML cache
-src/dataset/raw_cache/
+# Datasets (keep only the dataset README tracked)
+src/dataset/*
+!src/dataset/README.md
 src/PIPELINE.md
 
 # Training checkpoints and eval outputs
