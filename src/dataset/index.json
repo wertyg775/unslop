@@ -1,0 +1,305 @@
+{
+  "created_at_utc": "2026-12-11T10:55:19.022534+00:00",
+  "config": {
+    "eval_ratio": 0.12,
+    "max_chunks_per_author": 250,
+    "seed": 42,
+    "word_window": [
+      200,
+      700
+    ],
+    "split_unit": "article (leak-free)"
+  },
+  "summary": {
+    "total_articles": 763,
+    "total_chunks": 2068,
+    "train_chunks": 1800,
+    "eval_chunks": 268,
+    "total_words": 1023390,
+    "est_total_tokens": 1361109,
+    "avg_words_per_chunk": 494.9,
+    "by_category": {
+      "engineering": 1318,
+      "essays": 750
+    },
+    "by_author": {
+      "Will Larson": 172,
+      "Dan Luu": 250,
+      "Salvatore Sanfilippo": 235,
+      "Mitchell Hashimoto": 120,
+      "Julia Evans": 250,
+      "Filippo Valsorda": 203,
+      "Lauren Tan": 88,
+      "Paul Graham": 250,
+      "Dynomight": 250,
+      "Patrick McKenzie": 250
+    }
+  },
+  "files": {
+    "index": "src/dataset/index.json",
+    "articles": "src/dataset/articles.jsonl",
+    "chunks": "src/dataset/chunks.jsonl",
+    "train": "src/dataset/train.jsonl",
+    "eval": "src/dataset/eval.jsonl",
+    "by_source_dir": "src/dataset/by_source/"
+  },
+  "sources": {
+    "lethain": {
+      "source_id": "lethain",
+      "author": "Will Larson",
+      "category": "engineering",
+      "status": "ok",
+      "discovered": 140,
+      "fetched_ok": 140,
+      "fetch_errors": 0,
+      "articles_kept": 94,
+      "raw_chunks": 299,
+      "final_chunks": 172,
+      "train_chunks": 156,
+      "eval_chunks": 16,
+      "total_words": 81770,
+      "rejections": {
+        "bullet_heavy": 89,
+        "code_heavy_article": 21,
+        "too_short": 16,
+        "dangling_visual_ref": 1
+      }
+    },
+    "danluu": {
+      "source_id": "danluu",
+      "author": "Dan Luu",
+      "category": "engineering",
+      "status": "ok",
+      "discovered": 122,
+      "fetched_ok": 122,
+      "fetch_errors": 0,
+      "articles_kept": 40,
+      "raw_chunks": 580,
+      "final_chunks": 250,
+      "train_chunks": 217,
+      "eval_chunks": 33,
+      "total_words": 127020,
+      "rejections": {
+        "too_short": 12,
+        "duplicate": 14,
+        "bullet_heavy": 1,
+        "dangling_visual_ref": 6,
+        "too_few_sentences": 10,
+        "low_alpha_ratio": 2
+      }
+    },
+    "antirez": {
+      "source_id": "antirez",
+      "author": "Salvatore Sanfilippo",
+      "category": "engineering",
+      "status": "ok",
+      "discovered": 100,
+      "fetched_ok": 100,
+      "fetch_errors": 0,
+      "articles_kept": 91,
+      "raw_chunks": 278,
+      "final_chunks": 235,
+      "train_chunks": 214,
+      "eval_chunks": 21,
+      "total_words": 112882,
+      "rejections": {
+        "bullet_heavy": 30,
+        "dangling_visual_ref": 2,
+        "low_alpha_ratio": 8,
+        "too_short": 3
+      }
+    },
+    "mitchellh": {
+      "source_id": "mitchellh",
+      "author": "Mitchell Hashimoto",
+      "category": "engineering",
+      "status": "ok",
+      "discovered": 50,
+      "fetched_ok": 50,
+      "fetch_errors": 0,
+      "articles_kept": 46,
+      "raw_chunks": 141,
+      "final_chunks": 120,
+      "train_chunks": 101,
+      "eval_chunks": 19,
+      "total_words": 61341,
+      "rejections": {
+        "too_short": 4,
+        "bullet_heavy": 13,
+        "dangling_visual_ref": 4
+      }
+    },
+    "jvns": {
+      "source_id": "jvns",
+      "author": "Julia Evans",
+      "category": "engineering",
+      "status": "ok",
+      "discovered": 180,
+      "fetched_ok": 180,
+      "fetch_errors": 0,
+      "articles_kept": 133,
+      "raw_chunks": 369,
+      "final_chunks": 250,
+      "train_chunks": 214,
+      "eval_chunks": 36,
+      "total_words": 123677,
+      "rejections": {
+        "bullet_heavy": 92,
+        "low_alpha_ratio": 5,
+        "too_short": 14,
+        "code_heavy_article": 5
+      }
+    },
+    "filippo": {
+      "source_id": "filippo",
+      "author": "Filippo Valsorda",
+      "category": "engineering",
+      "status": "ok",
+      "discovered": 130,
+      "fetched_ok": 130,
+      "fetch_errors": 0,
+      "articles_kept": 99,
+      "raw_chunks": 310,
+      "final_chunks": 203,
+      "train_chunks": 176,
+      "eval_chunks": 27,
+      "total_words": 102189,
+      "rejections": {
+        "bullet_heavy": 51,
+        "too_short": 20,
+        "code_heavy_article": 28,
+        "low_alpha_ratio": 6,
+        "dangling_visual_ref": 2
+      }
+    },
+    "poteto_blog": {
+      "source_id": "poteto_blog",
+      "author": "Lauren Tan",
+      "category": "engineering",
+      "status": "ok",
+      "discovered": 33,
+      "fetched_ok": 33,
+      "fetch_errors": 0,
+      "articles_kept": 22,
+      "raw_chunks": 66,
+      "final_chunks": 48,
+      "train_chunks": 41,
+      "eval_chunks": 7,
+      "total_words": 23121,
+      "rejections": {
+        "code_heavy_article": 15,
+        "too_short": 2,
+        "dangling_visual_ref": 1
+      }
+    },
+    "poteto_x": {
+      "source_id": "poteto_x",
+      "author": "Lauren Tan",
+      "category": "engineering",
+      "status": "ok",
+      "discovered": 48,
+      "fetched_ok": 48,
+      "fetch_errors": 0,
+      "articles_kept": 18,
+      "raw_chunks": 69,
+      "final_chunks": 40,
+      "train_chunks": 38,
+      "eval_chunks": 2,
+      "total_words": 17947,
+      "rejections": {
+        "too_short": 27,
+        "bullet_heavy": 2
+      }
+    },
+    "rachel": {
+      "source_id": "rachel",
+      "author": "Rachel by the Bay",
+      "category": "engineering",
+      "status": "unreachable: ConnectionError",
+      "discovered": 0,
+      "fetched_ok": 0,
+      "articles_kept": 0,
+      "raw_chunks": 0,
+      "passed_chunks": 0,
+      "final_chunks": 0,
+      "rejections": {}
+    },
+    "paulgraham": {
+      "source_id": "paulgraham",
+      "author": "Paul Graham",
+      "category": "essays",
+      "status": "ok",
+      "discovered": 140,
+      "fetched_ok": 140,
+      "fetch_errors": 0,
+      "articles_kept": 65,
+      "raw_chunks": 279,
+      "final_chunks": 250,
+      "train_chunks": 221,
+      "eval_chunks": 29,
+      "total_words": 126361,
+      "rejections": {
+        "too_short": 1,
+        "bullet_heavy": 1
+      }
+    },
+    "dynomight": {
+      "source_id": "dynomight",
+      "author": "Dynomight",
+      "category": "essays",
+      "status": "ok",
+      "discovered": 140,
+      "fetched_ok": 140,
+      "fetch_errors": 0,
+      "articles_kept": 80,
+      "raw_chunks": 363,
+      "final_chunks": 250,
+      "train_chunks": 216,
+      "eval_chunks": 34,
+      "total_words": 126733,
+      "rejections": {
+        "too_short": 18,
+        "bullet_heavy": 75,
+        "low_alpha_ratio": 6,
+        "dangling_visual_ref": 3,
+        "code_heavy_article": 6
+      }
+    },
+    "kalzumeus": {
+      "source_id": "kalzumeus",
+      "author": "Patrick McKenzie",
+      "category": "essays",
+      "status": "ok",
+      "discovered": 90,
+      "fetched_ok": 90,
+      "fetch_errors": 0,
+      "articles_kept": 58,
+      "raw_chunks": 251,
+      "final_chunks": 140,
+      "train_chunks": 110,
+      "eval_chunks": 30,
+      "total_words": 65035,
+      "rejections": {
+        "too_short": 26,
+        "bullet_heavy": 17,
+        "dangling_visual_ref": 4
+      }
+    },
+    "bitsaboutmoney": {
+      "source_id": "bitsaboutmoney",
+      "author": "Patrick McKenzie",
+      "category": "essays",
+      "status": "ok",
+      "discovered": 63,
+      "fetched_ok": 63,
+      "fetch_errors": 0,
+      "articles_kept": 17,
+      "raw_chunks": 130,
+      "final_chunks": 110,
+      "train_chunks": 96,
+      "eval_chunks": 14,
+      "total_words": 55314,
+      "rejections": {}
+    }
+  }
+}
