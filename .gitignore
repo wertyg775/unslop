@@ -1,0 +1,18 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Scraper raw HTML cache
+src/dataset/raw_cache/
+src/PIPELINE.md
+
+# Training checkpoints and eval outputs
+checkpoints/
+eval_results/
