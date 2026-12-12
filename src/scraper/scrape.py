@@ -314,13 +314,7 @@ def run_pipeline(
                     "word_count": ev.word_count,
                     "char_count": ev.char_count,
                     "est_tokens": int(round(ev.word_count * 1.33)),
-                    "quality": {
-                        "sentence_count": ev.sentence_count,
-                        "slop_hits": ev.slop_hits,
-                        "bullet_ratio": ev.bullet_ratio,
-                        "url_ratio": ev.url_ratio,
-                        "lexical_ttr": ev.lexical_ttr,
-                    },
+                    "quality": ev.to_quality_dict(),
                     "split": "train",  # updated from article split below
                     "text": c_text,
                 }

@@ -26,7 +26,7 @@ train = [
 ]
 
 [project.scripts]
-scrape = "scraper.pipeline:main"
+scrape = "scraper.scrape:main"
 generate-pairs = "dpo.generate_pairs:main"
 train-dpo = "dpo.train:main"
 eval-dpo = "dpo.eval:main"

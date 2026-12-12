@@ -9,53 +9,12 @@ from dataclasses import dataclass
 import trafilatura
 from bs4 import BeautifulSoup
 
+from dpo.metrics import score_prose
+
 # Stage-2 target window for prose chunks
 MIN_WORDS = 200
 MAX_WORDS = 700
 TARGET_WORDS = 430
-
-def _c(pattern: str) -> re.Pattern[str]:
-    return re.compile(pattern, re.IGNORECASE | re.MULTILINE)
-
-
-A = "['’]"  # straight or curly apostrophe
-
-# Strong AI-slop / corporate cliché detector (case-insensitive, curly-apostrophe aware)
-SLOP_PATTERNS: list[re.Pattern[str]] = [
-    _c(p)
-    for p in [
-        r"\bdelv(?:e|es|ed|ing)\b",
-        r"\btapestry\b",
-        r"\b(?:a |stands? as a )?testament to\b",
-        r"\b(?:pivotal|crucial|vital) role\b",
-        rf"\bin today{A}s (?:fast[- ]paced|digital|modern)\b",
-        r"\bever[- ](?:evolving|changing) (?:landscape|world)\b",
-        r"\bgame[- ]changer\b",
-        r"\bgentle reminder\b",
-        r"\bunlock(?:s|ing)? (?:the |your )?(?:full |true )?potential\b",
-        r"\bnavigat(?:e|es|ing) the (?:complexities|intricacies|landscape|world|realm)\b",
-        r"\bembark(?:s|ing)? on a (?:journey|quest|adventure)\b",
-        r"\bserves as a (?:beacon|reminder|catalyst|cornerstone|testament)\b",
-        r"\bunderscores? the (?:importance|need|significance|value)\b",
-        r"\bfoster(?:s|ing)? a (?:sense|culture|environment) of\b",
-        r"\bshivers? (?:ran|run|running|went) down\b",
-        rf"\bbreath (?:i|you|he|she|they|we) (?:didn{A}t|hadn{A}t) (?:know|realize)\b",
-        rf"\bit{A}s not just [^\n]{{2,55}}?(?:—|--|,|;)\s*it{A}s\b",
-        rf"\b(?:isn{A}t|aren{A}t|wasn{A}t) (?:just|merely|only) [^\n]{{2,55}}?(?:—|--|,|;)\s*(?:it|they){A}",
-        rf"\bit{A}s not (?:about )?[^.\n]{{2,55}}\.\s+it{A}s\b",
-        r"\bas an ai(?: language model)?\b",
-        r"\bi hope this (?:email |message )?finds you well\b",
-        r"\bi hope this helps\b",
-        rf"\byou{A}re absolutely right\b",
-        rf"\blet{A}s (?:dive|jump|delve) (?:right )?in(?:to)?\b",
-        r"\b(?:harness|leverag)(?:e|es|ing)? the power\b",
-        r"\bindelible mark\b",
-        r"\b(?:rich|vibrant) (?:cultural )?(?:heritage|history|tapestry)\b",
-        rf"\bwhether you{A}re a (?:seasoned|beginner|novice)\b",
-        r"\bthe (?:dance|symphony|interplay|kaleidoscope) of\b",
-        r"\bseamless(?:ly)? integrat\w*\b",
-    ]
-]
 
 # Dangling references to visuals/external embeds that don't exist in plain text
 DANGLING_REF_PATTERNS: list[re.Pattern[str]] = [
@@ -96,11 +55,45 @@ class ChunkEvaluation:
     word_count: int
     char_count: int
     sentence_count: int
+    strong_slop_hits: int
+    weak_slop_hits: int
     slop_hits: int
+    slop_per_1k: float
+    weighted_slop_per_1k: float
     slop_matched: list[str]
+    weak_matched: list[str]
     bullet_ratio: float
+    bold_lead_bullets: int
+    header_count: int
+    em_dash_per_1k: float
+    tricolon_per_1k: float
+    has_sycophantic_opener: bool
+    has_wrapup_ending: bool
     url_ratio: float
     lexical_ttr: float
+    distinct_2: float
+
+    def to_quality_dict(self) -> dict:
+        return {
+            "sentence_count": self.sentence_count,
+            "strong_slop_hits": self.strong_slop_hits,
+            "weak_slop_hits": self.weak_slop_hits,
+            "slop_hits": self.slop_hits,
+            "slop_per_1k": self.slop_per_1k,
+            "weighted_slop_per_1k": self.weighted_slop_per_1k,
+            "slop_matched": self.slop_matched,
+            "weak_matched": self.weak_matched,
+            "bullet_ratio": self.bullet_ratio,
+            "bold_lead_bullets": self.bold_lead_bullets,
+            "header_count": self.header_count,
+            "em_dash_per_1k": self.em_dash_per_1k,
+            "tricolon_per_1k": self.tricolon_per_1k,
+            "has_sycophantic_opener": self.has_sycophantic_opener,
+            "has_wrapup_ending": self.has_wrapup_ending,
+            "url_ratio": self.url_ratio,
+            "lexical_ttr": self.lexical_ttr,
+            "distinct_2": self.distinct_2,
+        }
 
 
 def _normalize_whitespace(text: str) -> str:
@@ -297,35 +290,19 @@ def chunk_paragraphs(paragraphs: list[str]) -> list[str]:
 
 
 def evaluate_chunk(text: str, article_code_ratio: float) -> ChunkEvaluation:
-    """Run all Stage-2 quality gates on a candidate prose chunk."""
+    """Run all Stage-2 quality gates on a candidate prose chunk using unified dpo.metrics."""
+    pm = score_prose(text)
     words = text.split()
-    word_count = len(words)
-    char_count = len(text)
-    low = text.lower()
+    word_count = pm.word_count
+    char_count = pm.char_count
 
     # Sentence count
     sentences = [s for s in re.split(r"[.!?]+(?:\s|$)", text) if len(s.split()) >= 3]
     sentence_count = len(sentences)
 
-    # Slop hits (regexes are case-insensitive & curly-apostrophe aware)
-    slop_matched: list[str] = []
-    for pat in SLOP_PATTERNS:
-        if pat.search(text):
-            slop_matched.append(pat.pattern)
-    slop_hits = len(slop_matched)
-
-    # Bullet ratio
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    bullet_lines = sum(1 for ln in lines if re.match(r"^(?:[-*•+]|\d+[.)])\s+", ln))
-    bullet_ratio = bullet_lines / max(len(lines), 1)
-
     # URL ratio
     url_tokens = sum(1 for tok in words if "http://" in tok or "https://" in tok or "www." in tok)
     url_ratio = url_tokens / max(word_count, 1)
-
-    # Lexical diversity (simple type-token ratio on alpha words)
-    alpha_words = re.findall(r"[a-zA-Z]{2,}", low)
-    lexical_ttr = len(set(alpha_words)) / max(len(alpha_words), 1)
 
     # Alpha character ratio (filters out garbled tables/code/math dumps)
     alpha_chars = sum(c.isalpha() for c in text)
@@ -342,13 +319,13 @@ def evaluate_chunk(text: str, article_code_ratio: float) -> ChunkEvaluation:
         reject_reason = "low_alpha_ratio"
     elif sentence_count < 4:
         reject_reason = "too_few_sentences"
-    elif bullet_ratio > 0.35:
+    elif pm.bullet_line_ratio > 0.35:
         reject_reason = "bullet_heavy"
     elif url_ratio > 0.03:
         reject_reason = "url_heavy"
     elif any(pat.search(text) for pat in DANGLING_REF_PATTERNS):
         reject_reason = "dangling_visual_ref"
-    elif slop_hits > 1:
+    elif pm.strong_slop_hits > 1:
         reject_reason = "slop_detected"
 
     return ChunkEvaluation(
@@ -357,11 +334,23 @@ def evaluate_chunk(text: str, article_code_ratio: float) -> ChunkEvaluation:
         word_count=word_count,
         char_count=char_count,
         sentence_count=sentence_count,
-        slop_hits=slop_hits,
-        slop_matched=slop_matched,
-        bullet_ratio=round(bullet_ratio, 4),
+        strong_slop_hits=pm.strong_slop_hits,
+        weak_slop_hits=pm.weak_slop_hits,
+        slop_hits=pm.slop_hits,
+        slop_per_1k=pm.slop_per_1k,
+        weighted_slop_per_1k=pm.weighted_slop_per_1k,
+        slop_matched=pm.slop_matched,
+        weak_matched=pm.weak_matched,
+        bullet_ratio=pm.bullet_line_ratio,
+        bold_lead_bullets=pm.bold_lead_bullets,
+        header_count=pm.header_count,
+        em_dash_per_1k=pm.em_dash_per_1k,
+        tricolon_per_1k=pm.tricolon_per_1k,
+        has_sycophantic_opener=pm.has_sycophantic_opener,
+        has_wrapup_ending=pm.has_wrapup_ending,
         url_ratio=round(url_ratio, 4),
-        lexical_ttr=round(lexical_ttr, 4),
+        lexical_ttr=pm.ttr,
+        distinct_2=pm.distinct_2,
     )
 
 
