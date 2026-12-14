@@ -248,12 +248,12 @@ def run_pipeline(
                 fallback_title=art_raw["title"],
                 fallback_date=art_raw["date"],
             )
-            raw_chunks = chunk_paragraphs(extracted.paragraphs)
+            raw_chunks = chunk_paragraphs(extracted.paragraphs, title=extracted.title)
             total_raw_chunks += len(raw_chunks)
 
             kept_for_article: list[dict] = []
             for c_text in raw_chunks:
-                ev = evaluate_chunk(c_text, extracted.code_char_ratio)
+                ev = evaluate_chunk(c_text, extracted.code_char_ratio, source_id=src.source_id)
                 if not ev.passed:
                     rejects[ev.reject_reason or "unknown"] += 1
                     continue

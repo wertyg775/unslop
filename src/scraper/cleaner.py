@@ -96,6 +96,108 @@ class ChunkEvaluation:
         }
 
 
+# Section-heading sentinel used internally between extraction and chunking
+_SEC_PREFIX = "@@SEC@@ "
+
+_LIST_ITEM_RE = re.compile(r"^(?:[-*•+]|\d+[.)]|[a-zA-Z]\))\s+")
+
+_DANGLING_OPENER_RE = re.compile(
+    r"^(?:"
+    r"But\b|Then\b|Anyway\b|However\b|Yet\b|Still\b|Because\b|Therefore\b|Thus\b|Hence\b|"
+    r"So[,—–\s]|Also[,—–\s]|"
+    r"That(?:'s|\s+is|\s+was|\s+means)\b|"
+    r"This\s+(?:is\s+why|again|means|makes|was\s+also|also)\b|"
+    r"It\s+(?:also|too)\b|"
+    r"Those\s+\w+\s+then\b"
+    r")",
+)
+
+_ROUNDUP_TITLE_RE = re.compile(
+    r"\b(?:shorts\s+for|links\s+for|link\s+dump|roundup|digest)\b",
+    re.I,
+)
+
+# Lowercase identifiers / technical nouns that legitimately begin a sentence
+_VALID_LOWERCASE_START_RE = re.compile(
+    r"^(?:age|iOS|iPadOS|macOS|tvOS|watchOS|eBPF|k8s|npm|git|ssh|curl|grep|awk|sed|"
+    r"strace|tcpdump|perf|dstat|netstat|netcat|ngrep|wireshark|govulncheck|io-ts|pstack|"
+    r"comptime|x509|crypto/|http|https|systemd|tmux|vim|nvim|fzf|jq|rg|fd|bat|uv|pip|"
+    r"docker|nix|rustc|cargo|go\b|python|ruby|node|zig|awk|bash|zsh|fish|sql|sqlite|redis)\b"
+)
+
+
+def _is_list_item(p: str) -> bool:
+    return bool(_LIST_ITEM_RE.match(p.strip()))
+
+
+def _is_section_header(p: str) -> bool:
+    return p.startswith(_SEC_PREFIX)
+
+
+def _strip_sec(p: str) -> str:
+    return p[len(_SEC_PREFIX) :].strip() if p.startswith(_SEC_PREFIX) else p
+
+
+def _unwrap_html_for_extraction(raw_html: str) -> str:
+    """Remove <pre>, tag h2/h3 headings, and collapse hard line-wraps inside prose tags."""
+    soup = BeautifulSoup(raw_html, "lxml")
+    for pre in soup.find_all("pre"):
+        pre.decompose()
+    for h in soup.find_all(["h2", "h3"]):
+        txt = re.sub(r"\s+", " ", h.get_text(" ", strip=True)).strip()
+        if txt:
+            h.string = f"{_SEC_PREFIX}{txt}"
+    for tag in soup.find_all(["p", "li", "blockquote"]):
+        for node in tag.find_all(string=True):
+            s = str(node)
+            if "\n" in s or "\r" in s:
+                node.replace_with(re.sub(r"[\r\n]+", " ", s))
+    return str(soup)
+
+
+def merge_wrapped_paragraphs(paragraphs: list[str], source_id: str = "") -> list[str]:
+    """Join lines split mid-sentence by hard-wrapped HTML/RSS/markdown sources."""
+    if not paragraphs or source_id == "poteto_x":
+        return list(paragraphs)
+
+    merged: list[str] = []
+    for raw_p in paragraphs:
+        p = raw_p.strip()
+        if not p:
+            continue
+        if not merged:
+            merged.append(p)
+            continue
+
+        prev = merged[-1]
+        if _is_section_header(prev) or _is_section_header(p) or _is_list_item(p):
+            merged.append(p)
+            continue
+
+        # Check if `prev` looks like an unfinished sentence (no terminal punctuation / colon)
+        prev_stripped = prev.rstrip()
+        ends_terminal = bool(re.search(r'[.!?…:"\'”’)\]]$', prev_stripped))
+        # Short standalone subheading without commas/semicolons shouldn't merge into next paragraph
+        looks_like_heading = (
+            len(prev_stripped) < 75
+            and "," not in prev_stripped
+            and ";" not in prev_stripped
+            and not prev_stripped.endswith(("-", "–", "—"))
+            and bool(re.match(r"^[A-Z0-9]", prev_stripped))
+            and bool(re.match(r"^[A-Z]", p))
+        )
+        ends_continuation_punct = prev_stripped.endswith((",", ";"))
+        next_starts_lower = bool(re.match(r"^[a-z]", p))
+
+        if (not ends_terminal and not looks_like_heading and next_starts_lower) or (
+            ends_continuation_punct and not _is_list_item(prev)
+        ):
+            merged[-1] = f"{prev_stripped} {p}"
+        else:
+            merged.append(p)
+    return merged
+
+
 def _normalize_whitespace(text: str) -> str:
     text = text.replace("\u00a0", " ").replace("\r\n", "\n").replace("\r", "\n")
     text = re.sub(r"[ \t]+", " ", text)
@@ -193,8 +295,8 @@ def extract_article(source_id: str, raw_html: str, fallback_title: str | None = 
             title = meta.title or title
             date = meta.date or date
 
-        # Remove <pre> code blocks before trafilatura prose extraction so prose chunks stay clean
-        cleaned_html = re.sub(r"<pre\b[^>]*>.*?</pre>", "\n", raw_html, flags=re.S | re.I)
+        # Unwrap hard-wrapped <p>/<li>/<blockquote> lines, tag h2/h3 headers, and strip <pre>
+        cleaned_html = _unwrap_html_for_extraction(raw_html)
         extracted = trafilatura.extract(
             cleaned_html,
             include_comments=False,
@@ -207,25 +309,33 @@ def extract_article(source_id: str, raw_html: str, fallback_title: str | None = 
         if extracted:
             paragraphs = [_normalize_whitespace(p) for p in extracted.split("\n") if p.strip()]
 
+    # Merge any residual mid-sentence wrapped lines before filtering
+    paragraphs = merge_wrapped_paragraphs(paragraphs, source_id=source_id)
+
     # Strip boilerplate paragraphs & repeated leading title
     clean_title = (title or "Untitled").strip()
     filtered_paras: list[str] = []
     for idx, p in enumerate(paragraphs):
-        p = re.sub(r"\s+", " ", p).strip()
-        if idx == 0 and p.lower() == clean_title.lower():
+        is_sec = _is_section_header(p)
+        body = _strip_sec(p)
+        body = re.sub(r"\s+", " ", body).strip()
+        if idx == 0 and body.lower() == clean_title.lower():
             continue
-        if len(p) < 20 and not p.endswith((".", "?", "!", '"', "'")):
+        if not is_sec and len(body) < 20 and not body.endswith((".", "?", "!", '"', "'")):
             continue
-        if re.match(r"^\(?\s*this (?:blog )?post was adapted from", p, re.I):
+        if re.match(r"^\(?\s*this (?:blog )?post was adapted from", body, re.I):
             continue
-        if any(pat.search(p) for pat in BOILERPLATE_PATTERNS):
+        if any(pat.search(body) for pat in BOILERPLATE_PATTERNS):
             continue
         # Remove inline footnote markers like [1], [2] and collapse stray spaces before punctuation
-        p = re.sub(r"\[\d+\]", "", p)
-        p = re.sub(r"\s+([.,;:!?])", r"\1", p)
-        p = _normalize_whitespace(p)
-        if p:
-            filtered_paras.append(p)
+        body = re.sub(r"\[\d+\]", "", body)
+        body = re.sub(r"\s+([.,;:!?])", r"\1", body)
+        body = _normalize_whitespace(body)
+        if body:
+            filtered_paras.append(f"{_SEC_PREFIX}{body}" if is_sec else body)
+
+    # Final merge pass in case boilerplate stripping exposed nothing broken
+    filtered_paras = merge_wrapped_paragraphs(filtered_paras, source_id=source_id)
 
     return ExtractedArticle(
         title=clean_title,
@@ -235,26 +345,60 @@ def extract_article(source_id: str, raw_html: str, fallback_title: str | None = 
     )
 
 
-def chunk_paragraphs(paragraphs: list[str]) -> list[str]:
-    """Group paragraphs into coherent 200-700 word chunks without splitting mid-sentence."""
+def _chunk_single_section(paragraphs: list[str]) -> list[str]:
+    """Chunk one coherent section into 200-700 word blocks, respecting headings & lists."""
     if not paragraphs:
         return []
 
+    # 1. Group consecutive list items with their preceding lead-in paragraph into atomic units
+    #    Each unit is (is_section_header, is_list_block, list_of_plain_paragraphs, word_count)
+    units: list[tuple[bool, bool, list[str], int]] = []
+    i = 0
+    n = len(paragraphs)
+    while i < n:
+        p = paragraphs[i]
+        if _is_section_header(p):
+            plain = _strip_sec(p)
+            units.append((True, False, [plain], len(plain.split())))
+            i += 1
+            continue
+
+        if _is_list_item(p):
+            items: list[str] = []
+            while i < n and _is_list_item(paragraphs[i]):
+                items.append(_strip_sec(paragraphs[i]))
+                i += 1
+            # Pull preceding short lead-in paragraph into this list unit if present
+            if units and not units[-1][0] and not units[-1][1]:
+                prev_ps = units[-1][2]
+                prev_w = units[-1][3]
+                if len(prev_ps) == 1 and (prev_ps[0].endswith(":") or prev_w <= 45):
+                    lead_in = units.pop()[2]
+                    combined = lead_in + items
+                    units.append((False, False, combined, sum(len(x.split()) for x in combined)))
+                    continue
+            units.append((False, True, items, sum(len(x.split()) for x in items)))
+            continue
+
+        plain = _strip_sec(p)
+        units.append((False, False, [plain], len(plain.split())))
+        i += 1
+
+    # 2. Pack units into 200-700 word chunks
     chunks: list[str] = []
     buf: list[str] = []
     buf_words = 0
 
-    for p in paragraphs:
-        w = len(p.split())
+    for is_sec, is_orphan_list, ps, w in units:
         if w == 0:
             continue
 
-        # If a single huge paragraph exceeds MAX_WORDS, split at sentence boundaries
-        if w > MAX_WORDS:
+        # Handle an oversized single paragraph (> MAX_WORDS) at sentence boundaries
+        if len(ps) == 1 and w > MAX_WORDS:
             if buf:
                 chunks.append("\n\n".join(buf))
                 buf, buf_words = [], 0
-            sentences = re.split(r"(?<=[.!?])\s+", p)
+            sentences = re.split(r"(?<=[.!?])\s+", ps[0])
             s_buf: list[str] = []
             s_words = 0
             for s in sentences:
@@ -269,16 +413,47 @@ def chunk_paragraphs(paragraphs: list[str]) -> list[str]:
                 chunks.append(" ".join(s_buf))
             continue
 
-        # Flush if adding this paragraph would overshoot MAX_WORDS (or if we already hit TARGET_WORDS)
-        if buf and (buf_words + w > MAX_WORDS or (buf_words >= TARGET_WORDS and buf_words + w > 550)):
+        # Prefer flushing right BEFORE a section heading once buf is a solid chunk
+        if buf and is_sec and buf_words >= 280:
             chunks.append("\n\n".join(buf))
-            buf, buf_words = [p], w
+            buf, buf_words = list(ps), w
+            continue
+
+        # Never start a new chunk on an orphan list block: attach to buf if it fits, else drop
+        if is_orphan_list:
+            if buf and buf_words + w <= MAX_WORDS:
+                buf.extend(ps)
+                buf_words += w
+            elif buf:
+                # Attach as many list items as fit if buf has room, otherwise skip orphan tail
+                for item in ps:
+                    iw = len(item.split())
+                    if buf_words + iw <= MAX_WORDS:
+                        buf.append(item)
+                        buf_words += iw
+                    else:
+                        break
+            continue
+
+        # Standard flush decision, with anaphora lookahead to avoid dangling-opener starts
+        would_flush = bool(
+            buf and (buf_words + w > MAX_WORDS or (buf_words >= TARGET_WORDS and buf_words + w > 550))
+        )
+        if would_flush:
+            # If the incoming paragraph starts with a dangling connector and still fits <= MAX_WORDS,
+            # absorb it into the current chunk so the next chunk starts cleanly.
+            first_para = ps[0]
+            if _DANGLING_OPENER_RE.match(first_para) and buf_words + w <= MAX_WORDS:
+                buf.extend(ps)
+                buf_words += w
+            else:
+                chunks.append("\n\n".join(buf))
+                buf, buf_words = list(ps), w
         else:
-            buf.append(p)
+            buf.extend(ps)
             buf_words += w
 
     if buf:
-        # If final trailing chunk is too short, merge into previous chunk if it stays <= MAX_WORDS
         if buf_words < MIN_WORDS and chunks:
             prev_words = len(chunks[-1].split())
             if prev_words + buf_words <= MAX_WORDS:
@@ -289,7 +464,33 @@ def chunk_paragraphs(paragraphs: list[str]) -> list[str]:
     return chunks
 
 
-def evaluate_chunk(text: str, article_code_ratio: float) -> ChunkEvaluation:
+def chunk_paragraphs(paragraphs: list[str], title: str = "") -> list[str]:
+    """Group paragraphs into coherent 200-700 word chunks without mid-sentence or mid-list splits."""
+    if not paragraphs:
+        return []
+
+    # Split anthology / roundup posts (e.g., Dynomight "Shorts for August") on section headers
+    # so unrelated mini-essays are never glued into a single chunk.
+    if title and _ROUNDUP_TITLE_RE.search(title):
+        sections: list[list[str]] = []
+        cur: list[str] = []
+        for p in paragraphs:
+            if _is_section_header(p) and cur:
+                sections.append(cur)
+                cur = [p]
+            else:
+                cur.append(p)
+        if cur:
+            sections.append(cur)
+        out: list[str] = []
+        for sec in sections:
+            out.extend(_chunk_single_section(sec))
+        return out
+
+    return _chunk_single_section(paragraphs)
+
+
+def evaluate_chunk(text: str, article_code_ratio: float, source_id: str = "") -> ChunkEvaluation:
     """Run all Stage-2 quality gates on a candidate prose chunk using unified dpo.metrics."""
     pm = score_prose(text)
     words = text.split()
@@ -308,11 +509,31 @@ def evaluate_chunk(text: str, article_code_ratio: float) -> ChunkEvaluation:
     alpha_chars = sum(c.isalpha() for c in text)
     alpha_char_ratio = alpha_chars / max(char_count, 1)
 
+    stripped_start = text.lstrip()
+    first_para = stripped_start.split("\n\n", 1)[0].strip()
+    is_lowercase_subheading = (
+        source_id == "jvns"
+        and "\n\n" in stripped_start
+        and len(first_para) <= 110
+        and not first_para.endswith((".", ","))
+    )
+    starts_mid_list = _is_list_item(stripped_start)
+    starts_mid_sentence = (
+        source_id != "poteto_x"
+        and not is_lowercase_subheading
+        and bool(re.match(r"^[a-z]", stripped_start))
+        and not bool(_VALID_LOWERCASE_START_RE.match(stripped_start))
+    )
+
     reject_reason: str | None = None
     if word_count < MIN_WORDS:
         reject_reason = "too_short"
     elif word_count > MAX_WORDS:
         reject_reason = "too_long"
+    elif starts_mid_list:
+        reject_reason = "starts_mid_list"
+    elif starts_mid_sentence:
+        reject_reason = "starts_mid_sentence"
     elif article_code_ratio > 0.35:
         reject_reason = "code_heavy_article"
     elif alpha_char_ratio < 0.72:
