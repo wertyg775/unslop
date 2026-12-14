@@ -18,3 +18,6 @@ src/PIPELINE.md
 # Training checkpoints and eval outputs
 checkpoints/
 eval_results/
+
+# Colab run artifacts (adapters, generations, logs); summarised in runs/
+colab_runs/
