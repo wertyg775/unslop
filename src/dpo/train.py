@@ -24,7 +24,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-DEFAULT_DATASET_DIR = Path(__file__).resolve().parents[1] / "dataset"
+DEFAULT_DATASET_DIR = Path(__file__).resolve().parents[2] / "dataset"
 DEFAULT_CKPT_DIR = Path(__file__).resolve().parents[2] / "checkpoints"
 DEFAULT_MODEL = "Qwen/Qwen3.5-4B"
 

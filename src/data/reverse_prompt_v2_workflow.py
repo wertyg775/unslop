@@ -32,7 +32,7 @@ from data.prompts_v2 import (
     write_jsonl_atomic,
 )
 
-DATASET_DIR = Path(WORKSPACES[0]) / "src" / "dataset"
+DATASET_DIR = Path(WORKSPACES[0]) / "dataset"
 OUT_DIR = DATASET_DIR / "prompts_v2"
 
 MODE = args.get("mode", "pilot")

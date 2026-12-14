@@ -4,7 +4,7 @@ Usage examples (on the RTX PRO 6000 machine):
   # Full pipeline (Steps 2 -> 3 -> 4) using vLLM locally
   uv run generate-pairs --model Qwen/Qwen3.5-4B
 
-  # Run Steps 3 -> 4 using pre-synthesized prompts under src/dataset/prompts/
+  # Run Steps 3 -> 4 using pre-synthesized prompts under dataset/prompts/
   uv run generate-pairs --stage rejected --model Qwen/Qwen3.5-4B
   uv run generate-pairs --stage filter
 
@@ -26,7 +26,7 @@ import requests
 
 from data.metrics import ngram_jaccard, score_prose, summarize_metrics
 
-DEFAULT_DATASET_DIR = Path(__file__).resolve().parents[1] / "dataset"
+DEFAULT_DATASET_DIR = Path(__file__).resolve().parents[2] / "dataset"
 DEFAULT_MODEL = "Qwen/Qwen3.5-4B"
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>\s*", re.S)

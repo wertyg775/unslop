@@ -18,7 +18,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-DEFAULT_DATASET_DIR = Path(__file__).resolve().parents[1] / "dataset"
+DEFAULT_DATASET_DIR = Path(__file__).resolve().parents[2] / "dataset"
 
 # Sources that are one author and should share a single quota.
 SOURCE_GROUPS = {"poteto_blog": "poteto", "poteto_x": "poteto"}

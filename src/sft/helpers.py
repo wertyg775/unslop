@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DATASET_DIR = ROOT / "src" / "dataset"
+DATASET_DIR = ROOT / "dataset"
 PROMPTS_DIR = DATASET_DIR / "prompts_v2"
 CKPT_DIR = ROOT / "checkpoints"
 SFT_EVAL_DIR = ROOT / "eval_results" / "sft"

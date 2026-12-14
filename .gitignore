@@ -11,8 +11,8 @@ wheels/
 .env
 
 # Datasets (keep only the dataset README tracked)
-src/dataset/*
-!src/dataset/README.md
+dataset/*
+!dataset/README.md
 src/PIPELINE.md
 
 # Training checkpoints and eval outputs

@@ -24,7 +24,7 @@ from pathlib import Path
 from data.eval_prompts import SANITY_CHECKS, UNSEEN_WRITING_PROMPTS
 from data.metrics import score_prose, summarize_metrics
 
-DEFAULT_DATASET_DIR = Path(__file__).resolve().parents[1] / "dataset"
+DEFAULT_DATASET_DIR = Path(__file__).resolve().parents[2] / "dataset"
 DEFAULT_EVAL_OUT = Path(__file__).resolve().parents[2] / "eval_results"
 DEFAULT_MODEL = "Qwen/Qwen3.5-4B"
 

@@ -24,7 +24,7 @@ from scraper.cleaner import (
 )
 from scraper.sources import SOURCES, DiscoveredItem, SourceConfig, discover_source
 
-DEFAULT_OUT_DIR = Path(__file__).resolve().parents[1] / "dataset"
+DEFAULT_OUT_DIR = Path(__file__).resolve().parents[2] / "dataset"
 USER_AGENT = "Mozilla/5.0 (compatible; AntiSlopCorpusBuilder/1.0; research)"
 
 
@@ -393,12 +393,12 @@ def run_pipeline(
             "by_author": dict(author_counts),
         },
         "files": {
-            "index": "src/dataset/index.json",
-            "articles": "src/dataset/articles.jsonl",
-            "chunks": "src/dataset/chunks.jsonl",
-            "train": "src/dataset/train.jsonl",
-            "eval": "src/dataset/eval.jsonl",
-            "by_source_dir": "src/dataset/by_source/",
+            "index": "dataset/index.json",
+            "articles": "dataset/articles.jsonl",
+            "chunks": "dataset/chunks.jsonl",
+            "train": "dataset/train.jsonl",
+            "eval": "dataset/eval.jsonl",
+            "by_source_dir": "dataset/by_source/",
         },
         "sources": source_reports,
     }
