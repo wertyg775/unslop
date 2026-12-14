@@ -31,10 +31,12 @@ generate-pairs = "dpo.generate_pairs:main"
 train-dpo = "dpo.train:main"
 eval-dpo = "dpo.eval:main"
 balance-sources = "dpo.balance:main"
+train-sft = "sft.train:main"
+eval-sft = "sft.evaluate:main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/scraper", "src/dpo"]
+packages = ["src/scraper", "src/dpo", "src/sft"]
