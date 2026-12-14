@@ -2,11 +2,11 @@
 
 Usage examples (on the RTX PRO 6000 machine):
   # Step 1 — Baseline eval before training
-  uv run eval-dpo --model meta-llama/Llama-3.1-8B-Instruct --baseline-only
+  uv run eval-dpo --model Qwen/Qwen3.5-4B --baseline-only
 
   # Step 7 — Compare Base vs. multiple LoRA checkpoints in a single vLLM pass
-  uv run eval-dpo --model meta-llama/Llama-3.1-8B-Instruct \
-      --adapters checkpoints/llama8b_b005_lr1e5 checkpoints/llama8b_b010_lr1e5 checkpoints/llama8b_b025_lr1e5
+  uv run eval-dpo --model Qwen/Qwen3.5-4B \
+      --adapters checkpoints/qwen35_4b_b005_lr1e5 checkpoints/qwen35_4b_b010_lr1e5 checkpoints/qwen35_4b_b025_lr1e5
 
   # Local CPU-only report rebuild (re-scores existing generations_*.jsonl + human reference)
   uv run eval-dpo --score-only
@@ -25,7 +25,16 @@ from dpo.metrics import score_prose, summarize_metrics
 
 DEFAULT_DATASET_DIR = Path(__file__).resolve().parents[1] / "dataset"
 DEFAULT_EVAL_OUT = Path(__file__).resolve().parents[2] / "eval_results"
-DEFAULT_MODEL = "meta-llama/Llama-3.1-8B-Instruct"
+DEFAULT_MODEL = "Qwen/Qwen3.5-4B"
+
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>\s*", re.S)
+
+
+def _strip_thinking(text: str) -> str:
+    text = _THINK_BLOCK_RE.sub("", text)
+    if "</think>" in text:
+        text = text.split("</think>", 1)[1]
+    return text.strip()
 
 # 50 unseen writing/explanation prompts (not derived from any scraped blog post)
 UNSEEN_WRITING_PROMPTS: list[dict[str, str]] = [
@@ -122,16 +131,27 @@ def _check_sanity(prompt_item: dict[str, str], response: str) -> bool:
     return bool(re.search(prompt_item["pattern"], response, re.I | re.S))
 
 
-def _format_prompts(tokenizer, prompts: list[str]) -> list[str]:
+def _format_prompts(tokenizer, prompts: list[str], enable_thinking: bool = False) -> list[str]:
     formatted: list[str] = []
     for p in prompts:
-        formatted.append(
-            tokenizer.apply_chat_template(
-                [{"role": "user", "content": p}],
-                tokenize=False,
-                add_generation_prompt=True,
+        conv = [{"role": "user", "content": p}]
+        try:
+            formatted.append(
+                tokenizer.apply_chat_template(
+                    conv,
+                    tokenize=False,
+                    add_generation_prompt=True,
+                    enable_thinking=enable_thinking,
+                )
             )
-        )
+        except TypeError:
+            formatted.append(
+                tokenizer.apply_chat_template(
+                    conv,
+                    tokenize=False,
+                    add_generation_prompt=True,
+                )
+            )
     return formatted
 
 
@@ -148,6 +168,7 @@ def run_vllm_eval(
     gpu_mem: float,
     max_model_len: int,
     seed: int,
+    enable_thinking: bool = False,
 ) -> list[str]:
     """Generate eval responses for base model + all LoRA adapters in a single vLLM engine load."""
     from transformers import AutoTokenizer
@@ -155,8 +176,12 @@ def run_vllm_eval(
     from vllm.lora.request import LoRARequest
 
     tokenizer = AutoTokenizer.from_pretrained(base_model)
-    writing_formatted = _format_prompts(tokenizer, [x["prompt"] for x in writing_items])
-    sanity_formatted = _format_prompts(tokenizer, [x["prompt"] for x in sanity_items])
+    writing_formatted = _format_prompts(
+        tokenizer, [x["prompt"] for x in writing_items], enable_thinking=enable_thinking
+    )
+    sanity_formatted = _format_prompts(
+        tokenizer, [x["prompt"] for x in sanity_items], enable_thinking=enable_thinking
+    )
 
     max_lora_rank = 64
     for ad in adapter_dirs:
@@ -190,7 +215,7 @@ def run_vllm_eval(
 
         rows: list[dict] = []
         for item, out in zip(writing_items, w_outs):
-            txt = out.outputs[0].text.strip() if out.outputs else ""
+            txt = _strip_thinking(out.outputs[0].text) if out.outputs else ""
             rows.append(
                 {
                     "id": item["id"],
@@ -202,7 +227,7 @@ def run_vllm_eval(
                 }
             )
         for item, out in zip(sanity_items, s_outs):
-            txt = out.outputs[0].text.strip() if out.outputs else ""
+            txt = _strip_thinking(out.outputs[0].text) if out.outputs else ""
             rows.append(
                 {
                     "id": item["id"],
@@ -355,6 +380,11 @@ def main() -> None:
     parser.add_argument("--gpu-mem", type=float, default=0.88)
     parser.add_argument("--max-model-len", type=int, default=4096)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--enable-thinking",
+        action="store_true",
+        help="Enable Qwen3/3.5 <think> mode during eval (default: False for direct prose)",
+    )
     args = parser.parse_args()
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
@@ -390,6 +420,7 @@ def main() -> None:
             gpu_mem=args.gpu_mem,
             max_model_len=args.max_model_len,
             seed=args.seed,
+            enable_thinking=args.enable_thinking,
         )
 
     build_reports(args.out_dir, args.dataset_dir, seed=args.seed)

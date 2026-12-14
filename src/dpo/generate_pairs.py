@@ -2,13 +2,14 @@
 
 Usage examples (on the RTX PRO 6000 machine):
   # Full pipeline (Steps 2 -> 3 -> 4) using vLLM locally
-  uv run build-pairs --model meta-llama/Llama-3.1-8B-Instruct
+  uv run generate-pairs --model Qwen/Qwen3.5-4B
+
+  # Run Steps 3 -> 4 using pre-synthesized prompts under src/dataset/prompts/
+  uv run generate-pairs --stage rejected --model Qwen/Qwen3.5-4B
+  uv run generate-pairs --stage filter
 
   # Smoke test on 30 train / 10 eval chunks first
-  uv run build-pairs --model meta-llama/Llama-3.1-8B-Instruct --limit-train 30 --limit-eval 10
-
-  # Run only Stage-3 filtering locally on CPU (no GPU required)
-  uv run build-pairs --stage filter
+  uv run generate-pairs --model Qwen/Qwen3.5-4B --limit-train 30 --limit-eval 10
 """
 
 from __future__ import annotations
@@ -26,7 +27,43 @@ import requests
 from dpo.metrics import ngram_jaccard, score_prose, summarize_metrics
 
 DEFAULT_DATASET_DIR = Path(__file__).resolve().parents[1] / "dataset"
-DEFAULT_MODEL = "qwen/qwen-3.6-4b"
+DEFAULT_MODEL = "Qwen/Qwen3.5-4B"
+
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>\s*", re.S)
+
+
+def _strip_thinking(text: str) -> str:
+    """Strip any residual <think>...</think> reasoning block from Qwen3/3.5 outputs."""
+    text = _THINK_BLOCK_RE.sub("", text)
+    if "</think>" in text:
+        text = text.split("</think>", 1)[1]
+    return text.strip()
+
+
+def _apply_chat_template_safe(tokenizer, conv: list[dict[str, str]], enable_thinking: bool = False) -> str:
+    """Format a chat conversation, passing enable_thinking when the tokenizer supports it."""
+    template_kwargs: dict = {"tokenize": False, "add_generation_prompt": True}
+    try:
+        return tokenizer.apply_chat_template(conv, enable_thinking=enable_thinking, **template_kwargs)
+    except TypeError:
+        pass
+    except Exception:
+        if len(conv) >= 2 and conv[0]["role"] == "system":
+            merged = [{"role": "user", "content": f"{conv[0]['content']}\n\n{conv[1]['content']}"}]
+            try:
+                return tokenizer.apply_chat_template(merged, enable_thinking=enable_thinking, **template_kwargs)
+            except TypeError:
+                return tokenizer.apply_chat_template(merged, **template_kwargs)
+        raise
+
+    # Fallback for tokenizers without an `enable_thinking` parameter
+    try:
+        return tokenizer.apply_chat_template(conv, **template_kwargs)
+    except Exception:
+        if len(conv) >= 2 and conv[0]["role"] == "system":
+            merged = [{"role": "user", "content": f"{conv[0]['content']}\n\n{conv[1]['content']}"}]
+            return tokenizer.apply_chat_template(merged, **template_kwargs)
+        raise
 
 REVERSE_PROMPT_SYSTEM = (
     "You create realistic user prompts for training a writing model. "
@@ -94,28 +131,17 @@ def _generate_vllm_chat(
     gpu_memory_utilization: float = 0.88,
     max_model_len: int = 4096,
     seed: int = 42,
+    enable_thinking: bool = False,
 ) -> list[str]:
     """Batch-generate chat completions with vLLM (imported lazily so CPU stages work without vLLM)."""
     from transformers import AutoTokenizer
     from vllm import LLM, SamplingParams
 
     tokenizer = AutoTokenizer.from_pretrained(model_name)
-    formatted_prompts: list[str] = []
-    for conv in conversations:
-        # Handle models (like some Gemma variants) whose chat template lacks a system role
-        try:
-            formatted = tokenizer.apply_chat_template(
-                conv, tokenize=False, add_generation_prompt=True
-            )
-        except Exception:
-            if len(conv) >= 2 and conv[0]["role"] == "system":
-                merged = [{"role": "user", "content": f"{conv[0]['content']}\n\n{conv[1]['content']}"}]
-                formatted = tokenizer.apply_chat_template(
-                    merged, tokenize=False, add_generation_prompt=True
-                )
-            else:
-                raise
-        formatted_prompts.append(formatted)
+    formatted_prompts = [
+        _apply_chat_template_safe(tokenizer, conv, enable_thinking=enable_thinking)
+        for conv in conversations
+    ]
 
     llm = LLM(
         model=model_name,
@@ -131,7 +157,10 @@ def _generate_vllm_chat(
         seed=seed,
     )
     outputs = llm.generate(formatted_prompts, params)
-    results = [out.outputs[0].text.strip() if out.outputs else "" for out in outputs]
+    results = [
+        _strip_thinking(out.outputs[0].text) if out.outputs else ""
+        for out in outputs
+    ]
 
     # Release GPU memory before loading another model in the next stage
     del llm
@@ -287,6 +316,7 @@ def step_generate_rejected(
     gpu_mem: float,
     max_model_len: int,
     seed: int,
+    enable_thinking: bool = False,
 ) -> None:
     """Step 3: Generate natural on-policy `rejected` completions from the target base model."""
     prompts_dir = dataset_dir / "prompts"
@@ -322,6 +352,7 @@ def step_generate_rejected(
             gpu_memory_utilization=gpu_mem,
             max_model_len=max_model_len,
             seed=seed,
+            enable_thinking=enable_thinking,
         )
         for (split_name, row), rej in zip(all_pending, generated):
             rec = dict(row)
@@ -502,6 +533,11 @@ def main() -> None:
     parser.add_argument("--limit-train", type=int, default=None, help="Cap train chunks (for smoke tests)")
     parser.add_argument("--limit-eval", type=int, default=None, help="Cap eval chunks (for smoke tests)")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--enable-thinking",
+        action="store_true",
+        help="Enable Qwen3/3.5 <think> mode during generation (default: False for direct prose)",
+    )
     args = parser.parse_args()
 
     prompt_model = args.prompt_model or args.model
@@ -517,6 +553,7 @@ def main() -> None:
             gpu_mem=args.gpu_mem,
             max_model_len=args.max_model_len,
             seed=args.seed,
+            enable_thinking=args.enable_thinking,
         )
 
     if args.stage in ("all", "rejected"):
@@ -530,6 +567,7 @@ def main() -> None:
             gpu_mem=args.gpu_mem,
             max_model_len=args.max_model_len,
             seed=args.seed,
+            enable_thinking=args.enable_thinking,
         )
 
     if args.stage in ("all", "filter"):

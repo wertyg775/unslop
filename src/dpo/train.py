@@ -2,32 +2,34 @@
 
 Usage examples (on the RTX PRO 6000 96GB machine):
   # 1) 2-minute smoke test on 100 pairs
-  uv run train-dpo --model meta-llama/Llama-3.1-8B-Instruct --smoke-test
+  uv run train-dpo --model Qwen/Qwen3.5-4B --smoke-test
 
   # 2) Run 1 (baseline recipe: 1 epoch, beta=0.1, lr=1e-5, r=32)
-  uv run train-dpo --model meta-llama/Llama-3.1-8B-Instruct --run-name llama8b_b010_lr1e5 --beta 0.1 --lr 1e-5 --r 32
+  uv run train-dpo --model Qwen/Qwen3.5-4B --run-name qwen35_4b_b010_lr1e5 --beta 0.1 --lr 1e-5 --r 32
 
   # 3) Sweep beta=0.05 vs 0.25 or add a 0.5-epoch SFT warm-start
-  uv run train-dpo --model meta-llama/Llama-3.1-8B-Instruct --run-name llama8b_b005_lr1e5 --beta 0.05 --lr 1e-5 --r 32
-  uv run train-dpo --model meta-llama/Llama-3.1-8B-Instruct --run-name llama8b_sft05_b010 --sft-warmup-epochs 0.5 --beta 0.1
+  uv run train-dpo --model Qwen/Qwen3.5-4B --run-name qwen35_4b_b005_lr1e5 --beta 0.05 --lr 1e-5 --r 32
+  uv run train-dpo --model Qwen/Qwen3.5-4B --run-name qwen35_4b_sft05_b010 --sft-warmup-epochs 0.5 --beta 0.1
 
   # 4) Merge winning LoRA adapter into standalone BF16 weights
-  uv run train-dpo --merge-adapter checkpoints/llama8b_b010_lr1e5 --merge-output checkpoints/llama8b_deslop_merged
+  uv run train-dpo --merge-adapter checkpoints/qwen35_4b_b010_lr1e5 --merge-output checkpoints/qwen35_4b_deslop_merged
 """
 
 from __future__ import annotations
 
 import argparse
 import importlib.util
+import inspect
 import json
 from datetime import datetime, timezone
 from pathlib import Path
 
 DEFAULT_DATASET_DIR = Path(__file__).resolve().parents[1] / "dataset"
 DEFAULT_CKPT_DIR = Path(__file__).resolve().parents[2] / "checkpoints"
-DEFAULT_MODEL = "meta-llama/Llama-3.1-8B-Instruct"
+DEFAULT_MODEL = "Qwen/Qwen3.5-4B"
 
-ALL_LINEAR_TARGETS = [
+# Standard transformer attention + MLP projections
+ATTN_MLP_TARGETS = [
     "q_proj",
     "k_proj",
     "v_proj",
@@ -36,6 +38,57 @@ ALL_LINEAR_TARGETS = [
     "up_proj",
     "down_proj",
 ]
+
+# Additional Gated DeltaNet linear-attention projections used by Qwen3.5 hybrid layers
+GDN_LINEAR_TARGETS = [
+    "in_proj_qkv",
+    "in_proj_z",
+    "in_proj_a",
+    "in_proj_b",
+    "out_proj",
+]
+
+ALL_TEXT_LINEAR_CANDIDATES = ATTN_MLP_TARGETS + GDN_LINEAR_TARGETS
+
+
+def _load_model_for_text(model_name: str, attn_impl: str | None = None):
+    """Load a causal LM or native multimodal model (such as Qwen3.5) in BF16 for text training."""
+    import torch
+    from transformers import AutoModelForCausalLM
+
+    kwargs: dict = {"torch_dtype": torch.bfloat16, "device_map": "auto"}
+    if attn_impl is not None:
+        kwargs["attn_implementation"] = attn_impl
+    try:
+        return AutoModelForCausalLM.from_pretrained(model_name, **kwargs)
+    except ValueError:
+        from transformers import AutoModelForImageTextToText
+
+        return AutoModelForImageTextToText.from_pretrained(model_name, **kwargs)
+
+
+def _resolve_lora_targets(model, mode: str) -> list[str]:
+    """Select text-backbone linear modules (skipping vision encoder and lm_head)."""
+    candidates = ATTN_MLP_TARGETS if mode == "attn-mlp" else ALL_TEXT_LINEAR_CANDIDATES
+    present: set[str] = set()
+    for name, _ in model.named_modules():
+        if any(skip in name for skip in ("visual", "vision_tower", "vision_model", "lm_head")):
+            continue
+        leaf = name.rsplit(".", 1)[-1]
+        if leaf in candidates:
+            present.add(leaf)
+    resolved = [m for m in candidates if m in present]
+    return resolved or list(ATTN_MLP_TARGETS)
+
+
+def _format_user_prompt(tokenizer, prompt_text: str, enable_thinking: bool = False) -> str:
+    conv = [{"role": "user", "content": prompt_text}]
+    try:
+        return tokenizer.apply_chat_template(
+            conv, tokenize=False, add_generation_prompt=True, enable_thinking=enable_thinking
+        )
+    except TypeError:
+        return tokenizer.apply_chat_template(conv, tokenize=False, add_generation_prompt=True)
 
 
 def _pick_attn_impl(preference: str) -> str:
@@ -60,39 +113,66 @@ def _load_jsonl(path: Path, limit: int | None = None) -> list[dict]:
     return rows
 
 
-def _to_dpo_chat_rows(rows: list[dict]) -> list[dict]:
-    """Convert raw pairs to TRL conversational DPO format so the model's exact chat template is used."""
+def _to_dpo_rows(rows: list[dict], tokenizer, enable_thinking: bool, use_chat_template_kwargs: bool) -> list[dict]:
+    """Build TRL DPO dataset rows with consistent thinking-mode template formatting."""
+    if use_chat_template_kwargs:
+        return [
+            {
+                "prompt": [{"role": "user", "content": r["prompt"]}],
+                "chosen": [{"role": "assistant", "content": r["chosen"]}],
+                "rejected": [{"role": "assistant", "content": r["rejected"]}],
+            }
+            for r in rows
+        ]
+    eos = tokenizer.eos_token or ""
     return [
         {
-            "prompt": [{"role": "user", "content": r["prompt"]}],
-            "chosen": [{"role": "assistant", "content": r["chosen"]}],
-            "rejected": [{"role": "assistant", "content": r["rejected"]}],
+            "prompt": _format_user_prompt(tokenizer, r["prompt"], enable_thinking=enable_thinking),
+            "chosen": r["chosen"] + eos,
+            "rejected": r["rejected"] + eos,
         }
         for r in rows
     ]
 
 
-def _to_sft_chat_rows(rows: list[dict]) -> list[dict]:
+def _to_sft_rows(rows: list[dict], tokenizer, enable_thinking: bool, use_chat_template_kwargs: bool) -> list[dict]:
+    if use_chat_template_kwargs:
+        return [
+            {
+                "messages": [
+                    {"role": "user", "content": r["prompt"]},
+                    {"role": "assistant", "content": r["chosen"]},
+                ]
+            }
+            for r in rows
+        ]
+    eos = tokenizer.eos_token or ""
     return [
         {
-            "messages": [
-                {"role": "user", "content": r["prompt"]},
-                {"role": "assistant", "content": r["chosen"]},
-            ]
+            "text": _format_user_prompt(tokenizer, r["prompt"], enable_thinking=enable_thinking)
+            + r["chosen"]
+            + eos
         }
         for r in rows
     ]
+
+
+def _warmup_kwarg(config_cls, ratio: float) -> dict:
+    """transformers >= 5 removed warmup_ratio; warmup_steps takes a float in [0, 1) as a ratio instead."""
+    if "warmup_ratio" in inspect.signature(config_cls.__init__).parameters:
+        return {"warmup_ratio": ratio}
+    return {"warmup_steps": ratio}
 
 
 def merge_lora_adapter(adapter_dir: Path, output_dir: Path, base_model: str | None = None) -> None:
     """Merge a trained LoRA adapter into standalone BF16 weights for vLLM/GGUF serving."""
-    import torch
     from peft import PeftModel
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+    from transformers import AutoTokenizer
 
     run_cfg_path = adapter_dir / "run_config.json"
     if base_model is None and run_cfg_path.exists():
-        base_model = json.loads(run_cfg_path.read_text(encoding="utf-8")).get("model")
+        run_cfg = json.loads(run_cfg_path.read_text(encoding="utf-8"))
+        base_model = run_cfg.get("adapter_base") or run_cfg.get("model")
     if base_model is None:
         adapter_cfg = adapter_dir / "adapter_config.json"
         if adapter_cfg.exists():
@@ -102,11 +182,7 @@ def merge_lora_adapter(adapter_dir: Path, output_dir: Path, base_model: str | No
 
     print(f"[Merge] Loading base={base_model} + adapter={adapter_dir}...", flush=True)
     tokenizer = AutoTokenizer.from_pretrained(adapter_dir)
-    model = AutoModelForCausalLM.from_pretrained(
-        base_model,
-        torch_dtype=torch.bfloat16,
-        device_map="auto",
-    )
+    model = _load_model_for_text(base_model)
     model = PeftModel.from_pretrained(model, str(adapter_dir))
     merged = model.merge_and_unload()
 
@@ -117,10 +193,9 @@ def merge_lora_adapter(adapter_dir: Path, output_dir: Path, base_model: str | No
 
 
 def run_training(args: argparse.Namespace) -> Path:
-    import torch
     from datasets import Dataset
     from peft import LoraConfig
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+    from transformers import AutoTokenizer
     from trl import DPOConfig, DPOTrainer
 
     train_path = args.dataset_dir / "dpo_train.jsonl"
@@ -156,13 +231,11 @@ def run_training(args: argparse.Namespace) -> Path:
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
-    model = AutoModelForCausalLM.from_pretrained(
-        args.model,
-        torch_dtype=torch.bfloat16,
-        attn_implementation=attn_impl,
-        device_map="auto",
-    )
+    model = _load_model_for_text(args.model, attn_impl=attn_impl)
     model.config.use_cache = False
+
+    target_modules = _resolve_lora_targets(model, args.target_modules)
+    print(f"[Train] LoRA target_modules ({args.target_modules}): {target_modules}", flush=True)
 
     peft_config = LoraConfig(
         r=args.r,
@@ -170,7 +243,7 @@ def run_training(args: argparse.Namespace) -> Path:
         lora_dropout=args.lora_dropout,
         bias="none",
         task_type="CAUSAL_LM",
-        target_modules=ALL_LINEAR_TARGETS,
+        target_modules=target_modules,
     )
 
     # Optional Step-6 comparison: brief SFT warm-start before DPO
@@ -179,8 +252,12 @@ def run_training(args: argparse.Namespace) -> Path:
         from trl import SFTConfig, SFTTrainer
 
         print(f"[Train] Running SFT warm-start for {args.sft_warmup_epochs} epochs...", flush=True)
-        sft_ds = Dataset.from_list(_to_sft_chat_rows(raw_train))
+        sft_supports_ctk = "chat_template_kwargs" in inspect.signature(SFTConfig.__init__).parameters
+        sft_ds = Dataset.from_list(
+            _to_sft_rows(raw_train, tokenizer, args.enable_thinking, sft_supports_ctk)
+        )
         sft_model = get_peft_model(model, peft_config)
+        sft_extra = {"chat_template_kwargs": {"enable_thinking": args.enable_thinking}} if sft_supports_ctk else {}
         sft_cfg = SFTConfig(
             output_dir=str(out_dir / "sft_warmup"),
             num_train_epochs=args.sft_warmup_epochs,
@@ -188,7 +265,7 @@ def run_training(args: argparse.Namespace) -> Path:
             gradient_accumulation_steps=args.grad_accum,
             learning_rate=args.sft_lr,
             lr_scheduler_type="cosine",
-            warmup_ratio=0.1,
+            **_warmup_kwarg(SFTConfig, 0.1),
             bf16=True,
             gradient_checkpointing=True,
             gradient_checkpointing_kwargs={"use_reentrant": False},
@@ -197,6 +274,7 @@ def run_training(args: argparse.Namespace) -> Path:
             save_strategy="no",
             report_to="none",
             seed=args.seed,
+            **sft_extra,
         )
         sft_trainer = SFTTrainer(
             model=sft_model,
@@ -209,9 +287,26 @@ def run_training(args: argparse.Namespace) -> Path:
         model = sft_trainer.model.merge_and_unload()
         model.config.use_cache = False
         del sft_trainer
+        # The DPO adapter below is trained on top of these SFT-merged weights, so it is only valid
+        # applied to them: persist them (eval with --model <run>/sft_base --adapters <run>).
+        sft_base_dir = out_dir / "sft_base"
+        model.save_pretrained(str(sft_base_dir), safe_serialization=True)
+        tokenizer.save_pretrained(str(sft_base_dir))
+        print(f"[Train] Saved SFT-merged base -> {sft_base_dir}", flush=True)
 
-    train_ds = Dataset.from_list(_to_dpo_chat_rows(raw_train))
-    eval_ds = Dataset.from_list(_to_dpo_chat_rows(raw_eval)) if raw_eval else None
+    dpo_supports_ctk = "chat_template_kwargs" in inspect.signature(DPOConfig.__init__).parameters
+    train_ds = Dataset.from_list(
+        _to_dpo_rows(raw_train, tokenizer, args.enable_thinking, dpo_supports_ctk)
+    )
+    eval_ds = (
+        Dataset.from_list(_to_dpo_rows(raw_eval, tokenizer, args.enable_thinking, dpo_supports_ctk))
+        if raw_eval
+        else None
+    )
+    dpo_extra = {"chat_template_kwargs": {"enable_thinking": args.enable_thinking}} if dpo_supports_ctk else {}
+    # TRL >= 1.x dropped max_prompt_length (prompts are truncated only via max_length)
+    if "max_prompt_length" in inspect.signature(DPOConfig.__init__).parameters:
+        dpo_extra["max_prompt_length"] = args.max_prompt_length
 
     dpo_cfg = DPOConfig(
         output_dir=str(out_dir),
@@ -223,14 +318,13 @@ def run_training(args: argparse.Namespace) -> Path:
         gradient_accumulation_steps=args.grad_accum,
         learning_rate=args.lr,
         lr_scheduler_type="cosine",
-        warmup_ratio=args.warmup_ratio,
+        **_warmup_kwarg(DPOConfig, args.warmup_ratio),
         weight_decay=args.weight_decay,
         max_grad_norm=1.0,
         bf16=True,
         gradient_checkpointing=True,
         gradient_checkpointing_kwargs={"use_reentrant": False},
         max_length=args.max_length,
-        max_prompt_length=args.max_prompt_length,
         logging_steps=5 if args.smoke_test else 10,
         eval_strategy="steps" if eval_ds is not None else "no",
         eval_steps=10 if args.smoke_test else 25,
@@ -239,6 +333,7 @@ def run_training(args: argparse.Namespace) -> Path:
         run_name=run_name,
         seed=args.seed,
         remove_unused_columns=False,
+        **dpo_extra,
     )
 
     trainer = DPOTrainer(
@@ -251,11 +346,19 @@ def run_training(args: argparse.Namespace) -> Path:
         peft_config=peft_config,
     )
 
+    eval_on_start_metrics = trainer.evaluate() if eval_ds is not None else {}
+    if eval_on_start_metrics:
+        print(f"[Train] Epoch 0 baseline eval: {json.dumps(eval_on_start_metrics)}", flush=True)
+
     train_result = trainer.train()
     eval_metrics = trainer.evaluate() if eval_ds is not None else {}
 
     trainer.save_model(str(out_dir))
     tokenizer.save_pretrained(str(out_dir))
+
+    # Persist full step/epoch trajectory (loss, rewards/chosen, rewards/rejected, margins, accuracies, logps)
+    log_history = list(trainer.state.log_history)
+    (out_dir / "metrics_history.json").write_text(json.dumps(log_history, indent=2) + "\n", encoding="utf-8")
 
     meta = {
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -274,19 +377,24 @@ def run_training(args: argparse.Namespace) -> Path:
             "r": args.r,
             "lora_alpha": lora_alpha,
             "lora_dropout": args.lora_dropout,
+            "target_modules": target_modules,
+            "enable_thinking": args.enable_thinking,
             "effective_batch_size": args.batch_size * args.grad_accum,
             "max_length": args.max_length,
             "attn_impl": attn_impl,
         },
+        "adapter_base": str(out_dir / "sft_base") if args.sft_warmup_epochs > 0 else args.model,
+        "eval_epoch0": eval_on_start_metrics,
         "train_metrics": train_result.metrics,
         "eval_metrics": eval_metrics,
+        "eval_trajectory": [row for row in log_history if "eval_loss" in row],
     }
     (out_dir / "run_config.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     print(f"[Train] Saved adapter + run_config.json -> {out_dir}", flush=True)
     print(json.dumps({"train": train_result.metrics, "eval": eval_metrics}, indent=2), flush=True)
 
     if args.merge_output is not None:
-        merge_lora_adapter(out_dir, args.merge_output, base_model=args.model)
+        merge_lora_adapter(out_dir, args.merge_output, base_model=None)  # read from run_config (adapter_base)
 
     return out_dir
 
@@ -307,6 +415,18 @@ def main() -> None:
     parser.add_argument("--r", type=int, default=32, help="LoRA rank (try 16 or 32)")
     parser.add_argument("--alpha", type=int, default=None, help="LoRA alpha (default: 2 * r)")
     parser.add_argument("--lora-dropout", type=float, default=0.05)
+    parser.add_argument(
+        "--target-modules",
+        type=str,
+        default="all-linear",
+        choices=("all-linear", "attn-mlp"),
+        help="LoRA target modules: 'all-linear' includes Qwen3.5 Gated DeltaNet + attention + MLP; 'attn-mlp' skips GDN layers",
+    )
+    parser.add_argument(
+        "--enable-thinking",
+        action="store_true",
+        help="Enable Qwen3/3.5 <think> template mode during training (default: False for direct prose)",
+    )
     parser.add_argument("--epochs", type=float, default=1.0, help="DPO epochs (1.0 recommended to avoid overfit)")
     parser.add_argument("--sft-warmup-epochs", type=float, default=0.0, help="Optional SFT warm-start epochs (e.g. 0.5)")
     parser.add_argument("--sft-lr", type=float, default=5e-5)
