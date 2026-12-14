@@ -10,9 +10,17 @@ wheels/
 .venv
 .env
 
-# Datasets (keep only the dataset README tracked)
+# Datasets: track the README and the train/eval prompt sets, ignore everything else
 dataset/*
 !dataset/README.md
+!dataset/prompts/
+!dataset/prompts_v2/
+dataset/prompts/*
+dataset/prompts_v2/*
+!dataset/prompts/train.jsonl
+!dataset/prompts/eval.jsonl
+!dataset/prompts_v2/train.jsonl
+!dataset/prompts_v2/eval.jsonl
 src/PIPELINE.md
 
 # Training checkpoints and eval outputs
