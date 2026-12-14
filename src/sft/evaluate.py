@@ -14,7 +14,7 @@ Per checkpoint (one curve row each)
   voice     : stylometric distance to the pooled human eval texts (sft/voice_metrics.py); 0 = indistinguishable.
   coverage  : share of the prompt's specifics that appear in the output (heldout).
   invented  : specifics in the output that are in neither the prompt nor common words, per 1k words (fabrication proxy).
-  slop      : data.metrics summary; length ratio vs target words; sanity %.
+  slop      : data.prose_metrics summary; length ratio vs target words; sanity %.
 """
 
 from __future__ import annotations
@@ -27,8 +27,8 @@ from collections import Counter
 from pathlib import Path
 
 from data.eval_prompts import SANITY_CHECKS, UNSEEN_WRITING_PROMPTS
-from data.metrics import has_repetition_loop, score_prose, summarize_metrics
-from data.prompts_v2 import compute_specifics_recall, extract_chunk_specifics
+from data.prose_metrics import has_repetition_loop, score_prose, summarize_metrics
+from data.prompt_synthesis.checks import compute_specifics_recall, extract_chunk_specifics
 from sft import voice_metrics as voice
 from sft.helpers import DEFAULT_MODEL, PROMPTS_DIR, SFT_EVAL_DIR, load_pairs, read_jsonl, strip_thinking, write_jsonl
 
@@ -161,7 +161,7 @@ def score_rows(rows: list[dict], human_profile: dict) -> dict:
     out["voice_unseen"] = vu.get("voice_distance")
     out["fw_delta_heldout"] = vh.get("function_word_delta")
     out["worst_features_heldout"] = vh.get("worst_features")
-    # Degeneracy gate (src/VOICE_SFT_PLAN.md section 4)
+    # Degeneracy gate
     # loop detector has some false positives on legit restatement (checked by hand), so allow <= 3%
     out["gate_pass"] = out["pct_loop"] <= 3.0 and out["pct_cutoff"] <= 5.0 and out["distinct_2"] >= 0.905 - 0.05
     return out

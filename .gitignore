@@ -22,6 +22,7 @@ dataset/prompts_v2/*
 !dataset/prompts_v2/train.jsonl
 !dataset/prompts_v2/eval.jsonl
 src/PIPELINE.md
+src/VOICE_SFT_PLAN.md
 
 # Training checkpoints and eval outputs
 checkpoints/

@@ -14,29 +14,15 @@ from __future__ import annotations
 import argparse
 import json
 import random
-import re
 from collections import defaultdict
 from pathlib import Path
+
+from scraper.cleaner import strip_trailing_boilerplate
 
 DEFAULT_DATASET_DIR = Path(__file__).resolve().parents[2] / "dataset"
 
 # Sources that are one author and should share a single quota.
 SOURCE_GROUPS = {"poteto_blog": "poteto", "poteto_x": "poteto"}
-
-
-# Scrape boilerplate that must not be learned as "voice": dynomight's related-post footer
-# ("Title · tag tag" lines) and Bits about Money's newsletter sign-off.
-_FOOTER_LINKS_RE = re.compile(r"(?:\n\n[^\n]{3,140} · [A-Za-z][^\n]{0,80})+\s*$")
-_BAM_SIGNOFF_RE = re.compile(
-    r"\n*Want more essays in your inbox\?\s*\n+\s*I write about the intersection of tech and finance, "
-    r"approximately monthly\. It[’']s free\.\s*$"
-)
-
-
-def clean_text(text: str) -> str:
-    text = _FOOTER_LINKS_RE.sub("", text)
-    text = _BAM_SIGNOFF_RE.sub("", text)
-    return text.rstrip()
 
 
 def group_of(row: dict) -> str:
@@ -92,7 +78,7 @@ def main() -> None:
     n_cleaned = 0
     with out_path.open("w", encoding="utf-8") as f:
         for r in picked:
-            cleaned = clean_text(r["text"])
+            cleaned = strip_trailing_boilerplate(r["text"])
             if cleaned != r["text"]:
                 n_cleaned += 1
                 r = {**r, "text": cleaned, "word_count": len(cleaned.split()), "boilerplate_stripped": True}

@@ -40,10 +40,10 @@ def write_jsonl(path: Path, rows: list[dict]) -> None:
 def load_pairs(path: Path) -> list[dict]:
     """prompts_v2 rows, minus any whose human text still carries scrape boilerplate (related-post footers,
     newsletter sign-offs): their prompts may ask for that boilerplate, so the whole row is dropped."""
-    from data.balance import clean_text
+    from scraper.cleaner import strip_trailing_boilerplate
 
     rows = read_jsonl(path)
-    kept = [r for r in rows if clean_text(r["chosen"]) == r["chosen"].rstrip()]
+    kept = [r for r in rows if strip_trailing_boilerplate(r["chosen"]) == r["chosen"].rstrip()]
     if len(kept) != len(rows):
         print(f"[sft] {path.name}: dropped {len(rows) - len(kept)} rows with scrape boilerplate", flush=True)
     return kept

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import trafilatura
 from bs4 import BeautifulSoup
 
-from data.metrics import score_prose
+from data.prose_metrics import score_prose
 
 # Stage-2 target window for prose chunks
 MIN_WORDS = 200
@@ -196,6 +196,22 @@ def merge_wrapped_paragraphs(paragraphs: list[str], source_id: str = "") -> list
         else:
             merged.append(p)
     return merged
+
+
+# Scrape boilerplate that must not be learned as "voice": dynomight's related-post footer
+# ("Title · tag tag" lines) and Bits about Money's newsletter sign-off.
+_FOOTER_LINKS_RE = re.compile(r"(?:\n\n[^\n]{3,140} · [A-Za-z][^\n]{0,80})+\s*$")
+_BAM_SIGNOFF_RE = re.compile(
+    r"\n*Want more essays in your inbox\?\s*\n+\s*I write about the intersection of tech and finance, "
+    r"approximately monthly\. It[’']s free\.\s*$"
+)
+
+
+def strip_trailing_boilerplate(text: str) -> str:
+    """Remove trailing scrape boilerplate (related-post footers, newsletter sign-offs) from a chunk."""
+    text = _FOOTER_LINKS_RE.sub("", text)
+    text = _BAM_SIGNOFF_RE.sub("", text)
+    return text.rstrip()
 
 
 def _normalize_whitespace(text: str) -> str:
@@ -491,7 +507,7 @@ def chunk_paragraphs(paragraphs: list[str], title: str = "") -> list[str]:
 
 
 def evaluate_chunk(text: str, article_code_ratio: float, source_id: str = "") -> ChunkEvaluation:
-    """Run all Stage-2 quality gates on a candidate prose chunk using unified data.metrics."""
+    """Run all Stage-2 quality gates on a candidate prose chunk using unified data.prose_metrics."""
     pm = score_prose(text)
     words = text.split()
     word_count = pm.word_count

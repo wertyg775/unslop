@@ -1,6 +1,6 @@
-"""Dynamic `run_workflow` script for regenerating voice-SFT user prompts (v2).
+"""Prompt-synthesis driver, run through Antigravity's `run_workflow` tool (it injects agent, parallel, log, phase, args).
 
-Run via Antigravity's `run_workflow` tool with Args:
+Args:
   - mode: "pilot" (24 rows from train_balanced -> prompts_v2/pilot.jsonl),
           "train" (858 rows from train_balanced -> prompts_v2/train.jsonl),
           "eval"  (282 rows from eval.jsonl -> prompts_v2/eval.jsonl)
@@ -18,19 +18,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(WORKSPACES[0]) / "src"))
 
-from data.prompts_v2 import (
-    assign_style,
-    build_batch_prompt,
-    check_prompt_quality,
-    chunk_position,
-    clean_prompt,
-    format_retry_feedback,
-    read_jsonl,
-    round_words,
-    select_pilot_chunks,
-    summarize_rows,
-    write_jsonl_atomic,
-)
+from data.jsonl import read_jsonl, write_jsonl_atomic
+from data.prompt_synthesis.audit import summarize_rows
+from data.prompt_synthesis.batches import build_batch_prompt, select_pilot_chunks
+from data.prompt_synthesis.checks import check_prompt_quality, format_retry_feedback
+from data.prompt_synthesis.spec import assign_style, chunk_position, clean_prompt, round_words
 
 DATASET_DIR = Path(WORKSPACES[0]) / "dataset"
 OUT_DIR = DATASET_DIR / "prompts_v2"
