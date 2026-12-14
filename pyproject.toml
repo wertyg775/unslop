@@ -30,6 +30,7 @@ scrape = "scraper.scrape:main"
 generate-pairs = "dpo.generate_pairs:main"
 train-dpo = "dpo.train:main"
 eval-dpo = "dpo.eval:main"
+balance-sources = "dpo.balance:main"
 
 [build-system]
 requires = ["hatchling"]
