@@ -24,7 +24,7 @@ from pathlib import Path
 
 import requests
 
-from dpo.metrics import ngram_jaccard, score_prose, summarize_metrics
+from data.metrics import ngram_jaccard, score_prose, summarize_metrics
 
 DEFAULT_DATASET_DIR = Path(__file__).resolve().parents[1] / "dataset"
 DEFAULT_MODEL = "Qwen/Qwen3.5-4B"

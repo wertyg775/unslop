@@ -40,7 +40,7 @@ def write_jsonl(path: Path, rows: list[dict]) -> None:
 def load_pairs(path: Path) -> list[dict]:
     """prompts_v2 rows, minus any whose human text still carries scrape boilerplate (related-post footers,
     newsletter sign-offs): their prompts may ask for that boilerplate, so the whole row is dropped."""
-    from dpo.balance import clean_text
+    from data.balance import clean_text
 
     rows = read_jsonl(path)
     kept = [r for r in rows if clean_text(r["chosen"]) == r["chosen"].rstrip()]

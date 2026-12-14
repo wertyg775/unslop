@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import trafilatura
 from bs4 import BeautifulSoup
 
-from dpo.metrics import score_prose
+from data.metrics import score_prose
 
 # Stage-2 target window for prose chunks
 MIN_WORDS = 200
@@ -491,7 +491,7 @@ def chunk_paragraphs(paragraphs: list[str], title: str = "") -> list[str]:
 
 
 def evaluate_chunk(text: str, article_code_ratio: float, source_id: str = "") -> ChunkEvaluation:
-    """Run all Stage-2 quality gates on a candidate prose chunk using unified dpo.metrics."""
+    """Run all Stage-2 quality gates on a candidate prose chunk using unified data.metrics."""
     pm = score_prose(text)
     words = text.split()
     word_count = pm.word_count

@@ -14,7 +14,7 @@ Per checkpoint (one curve row each)
   voice     : stylometric distance to the pooled human eval texts (sft/voice_metrics.py); 0 = indistinguishable.
   coverage  : share of the prompt's specifics that appear in the output (heldout).
   invented  : specifics in the output that are in neither the prompt nor common words, per 1k words (fabrication proxy).
-  slop      : dpo.metrics summary; length ratio vs target words; sanity %.
+  slop      : data.metrics summary; length ratio vs target words; sanity %.
 """
 
 from __future__ import annotations
@@ -26,9 +26,9 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from dpo.eval import SANITY_CHECKS, UNSEEN_WRITING_PROMPTS
-from dpo.metrics import has_repetition_loop, score_prose, summarize_metrics
-from dpo.prompts_v2 import compute_specifics_recall, extract_chunk_specifics
+from data.eval_prompts import SANITY_CHECKS, UNSEEN_WRITING_PROMPTS
+from data.metrics import has_repetition_loop, score_prose, summarize_metrics
+from data.prompts_v2 import compute_specifics_recall, extract_chunk_specifics
 from sft import voice_metrics as voice
 from sft.helpers import DEFAULT_MODEL, PROMPTS_DIR, SFT_EVAL_DIR, load_pairs, read_jsonl, strip_thinking, write_jsonl
 

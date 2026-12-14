@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(WORKSPACES[0]) / "src"))
 
-from dpo.prompts_v2 import (
+from data.prompts_v2 import (
     assign_style,
     build_batch_prompt,
     check_prompt_quality,

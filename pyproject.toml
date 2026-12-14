@@ -30,7 +30,7 @@ scrape = "scraper.scrape:main"
 generate-pairs = "dpo.generate_pairs:main"
 train-dpo = "dpo.train:main"
 eval-dpo = "dpo.eval:main"
-balance-sources = "dpo.balance:main"
+balance-sources = "data.balance:main"
 train-sft = "sft.train:main"
 eval-sft = "sft.evaluate:main"
 
@@ -39,4 +39,4 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/scraper", "src/dpo", "src/sft"]
+packages = ["src/scraper", "src/data", "src/dpo", "src/sft"]
